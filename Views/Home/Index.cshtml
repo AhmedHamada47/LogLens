@@ -58,6 +58,10 @@ else
                     {
                         <div class="session-filename">&#128196; @session.SourceFileName</div>
                     }
+                    @if (session.DetectedFormat != null)
+                    {
+                        <div class="session-filename">@session.DetectedFormat</div>
+                    }
                     <div class="session-meta">
                         <div class="session-stat">
                             <span class="num" style="color: var(--accent);">@session.TotalCount.ToString("N0")</span>

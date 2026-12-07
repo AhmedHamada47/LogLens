@@ -1,0 +1,75 @@
+@model List<LogLens.Models.LogTypeListItem>
+@{
+    ViewData["Title"] = "Log Types";
+}
+
+<div class="page-header d-flex justify-content-between align-items-center">
+    <div>
+        <h2 class="mb-1">Log Types</h2>
+        <p class="page-subtitle mb-0">Teach LogLens a new log structure once; every upload then checks it automatically.</p>
+    </div>
+    <a asp-action="Create" class="btn btn-accent">+ Add Log Type</a>
+</div>
+
+@if (TempData["LogTypeMessage"] is string message)
+{
+    <div class="mb-3 small" style="color:var(--success);" role="status">@message</div>
+}
+
+@if (!Model.Any())
+{
+    <div class="empty-state">
+        <div class="empty-state-icon">&#9881;</div>
+        <h4 style="color: var(--text-secondary); font-weight: 600;">No log types yet</h4>
+        <p class="page-subtitle mt-2">
+            LogLens already reads common formats by itself. When your app writes a new kind of log,
+            add it here: paste a few lines, check what LogLens found, and save.
+        </p>
+        <a asp-action="Create" class="btn btn-accent btn-lg mt-3">Add Log Type</a>
+    </div>
+}
+else
+{
+    <div class="glass-card p-0">
+        <table class="table mb-0 align-middle" style="color: var(--text-primary);">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Kind</th>
+                    <th>Status</th>
+                    <th>Updated</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var t in Model)
+                {
+                    <tr>
+                        <td><a asp-action="Edit" asp-route-id="@t.Id" class="text-accent fw-semibold">@t.Name</a></td>
+                        <td>@t.Kind</td>
+                        <td>
+                            @if (t.Enabled) { <span class="level-badge badge-info">On</span> }
+                            else { <span class="level-badge badge-trace">Off</span> }
+                        </td>
+                        <td class="page-subtitle small">@t.UpdatedAt.ToLocalTime().ToString("MMM dd, yyyy HH:mm")</td>
+                        <td class="text-end text-nowrap">
+                            <a asp-action="Edit" asp-route-id="@t.Id" class="btn btn-sm btn-outline-secondary">Edit / test</a>
+                            <form asp-action="Toggle" method="post" class="d-inline">
+                                <input type="hidden" name="id" value="@t.Id" />
+                                <button type="submit" class="btn btn-sm btn-outline-secondary">@(t.Enabled ? "Turn off" : "Turn on")</button>
+                            </form>
+                            <form asp-action="Delete" method="post" class="d-inline">
+                                <input type="hidden" name="id" value="@t.Id" />
+                                <button type="submit" class="btn btn-sm btn-outline-secondary" onclick="return confirm('Delete this log type? Sessions already uploaded with it are kept.')">Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <p class="page-subtitle small mt-3">
+        On upload, LogLens tries your log types first, then its built-in formats, and uses the one that matches best.
+        A type that's turned off is skipped.
+    </p>
+}

@@ -9,6 +9,7 @@ public class AppDbContext : DbContext
 
     public DbSet<LogEntry> LogEntries => Set<LogEntry>();
     public DbSet<LogSession> LogSessions => Set<LogSession>();
+    public DbSet<LogType> LogTypes => Set<LogType>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

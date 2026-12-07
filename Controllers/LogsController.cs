@@ -4,9 +4,11 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Caching.Memory;
 using LogLens.Data;
 using LogLens.Models;
 using LogLens.Services;
+using LogLens.Services.Learning;
 
 namespace LogLens.Controllers;
 
@@ -16,19 +18,28 @@ public class LogsController : Controller
     private readonly AppDbContext _db;
     private readonly LogParserService _parser;
     private readonly ILogger<LogsController> _logger;
+    private readonly LogTypeService _logTypes;
+    private readonly IMemoryCache _cache;
 
     private static readonly string[] AllowedExtensions = [".log", ".txt", ".json"];
 
-    public LogsController(AppDbContext db, LogParserService parser, ILogger<LogsController> logger)
+    // Below this, the upload page offers to add the file as a new log type
+    private const float WellRecognizedScore = 0.5f;
+
+    public LogsController(AppDbContext db, LogParserService parser, ILogger<LogsController> logger,
+        LogTypeService logTypes, IMemoryCache cache)
     {
         _db = db;
         _parser = parser;
         _logger = logger;
+        _logTypes = logTypes;
+        _cache = cache;
     }
 
     [HttpGet]
-    public IActionResult Upload()
+    public async Task<IActionResult> Upload()
     {
+        ViewBag.SavedTypeNames = await _logTypes.GetEnabledNamesAsync();
         return View(new LogUploadViewModel());
     }
 
@@ -37,6 +48,9 @@ public class LogsController : Controller
     [RequestFormLimits(MultipartBodyLengthLimit = 500L * 1024 * 1024, ValueLengthLimit = 50 * 1024 * 1024)]
     public async Task<IActionResult> Upload([FromForm] LogUploadViewModel model)
     {
+        var savedTypeNames = await _logTypes.GetEnabledNamesAsync();
+        ViewBag.SavedTypeNames = savedTypeNames;
+
         if (model == null)
         {
             ModelState.AddModelError("", "No data was received.");
@@ -91,8 +105,18 @@ public class LogsController : Controller
 
         try
         {
-            await StreamInsertEntries(stream, session.Id);
-            _logger.LogInformation("Imported log session {SessionId} ({SessionName})", session.Id, sessionName);
+            var format = FormatDetector.FormatNames.Contains(model.Format) || savedTypeNames.Contains(model.Format) ? model.Format : null;
+            var savedReaders = await _logTypes.GetEnabledReadersAsync(FileNameDate.Extract(model.LogFile?.FileName));
+            var (formatName, count, confidence, sample) = await StreamInsertEntries(stream, session.Id, format, savedReaders);
+
+            session.DetectedFormat = formatName.Length > 100 ? formatName[..100] : formatName;
+            await _db.SaveChangesAsync();
+
+            TempData["UploadSummary"] = $"{(format == null ? "Detected" : "Read as")}: {formatName} · {count:N0} entries";
+            if (format == null && sample.Count > 0 && (formatName == FormatDetector.FallbackName || confidence < WellRecognizedScore))
+                TempData["SuggestLogType"] = Controllers.LogTypesController.KeepSample(_cache, sample);
+            _logger.LogInformation("Imported log session {SessionId} ({SessionName}) as {Format}, {Count} entries",
+                session.Id, sessionName, formatName, count);
         }
         catch (Exception ex)
         {
@@ -110,7 +134,8 @@ public class LogsController : Controller
         return RedirectToAction("View", new { id = session.Id });
     }
 
-    private async Task StreamInsertEntries(Stream stream, int sessionId)
+    private async Task<(string formatName, int count, float confidence, IReadOnlyList<string> sample)> StreamInsertEntries(
+        Stream stream, int sessionId, string? format, IReadOnlyList<Services.Readers.ILogFormatReader> savedReaders)
     {
         await using var conn = new SqliteConnection(_db.Database.GetConnectionString());
         await conn.OpenAsync();
@@ -138,8 +163,11 @@ public class LogsController : Controller
         insert.Parameters.AddRange(new[] { pTs, pLvl, pSrc, pMsg, pSt, pCid, pRaw, pSid });
         await insert.PrepareAsync();
 
-        foreach (var entry in _parser.ParseStreamEnumerable(stream))
+        var result = _parser.Parse(stream, format, savedReaders);
+        int count = 0;
+        foreach (var entry in result.Entries)
         {
+            count++;
             pTs.Value = entry.Timestamp.ToString("o");
             pLvl.Value = entry.Level;
             pSrc.Value = entry.Source ?? "";
@@ -151,6 +179,7 @@ public class LogsController : Controller
         }
 
         await transaction.CommitAsync();
+        return (result.FormatName, count, result.Confidence, result.SampleLines ?? []);
     }
 
     [HttpGet]

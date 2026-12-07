@@ -10,5 +10,8 @@ public class LogSession
     public string Name { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public string? SourceFileName { get; set; }
+
+    [MaxLength(100)]
+    public string? DetectedFormat { get; set; }
     public List<LogEntry> Entries { get; set; } = new();
 }

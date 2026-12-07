@@ -36,7 +36,24 @@
                     <span class="meta-dot">&middot;</span>
                     <span class="inline-stat"><strong style="color:var(--@c);">@kv.Value.ToString("N0")</strong> @kv.Key.ToLower()</span>
                 }
+                @if (!string.IsNullOrEmpty(Model.Session.DetectedFormat))
+                {
+                    <span class="meta-dot">&middot;</span>
+                    <span title="Log format used to read this file">@Model.Session.DetectedFormat</span>
+                }
             </div>
+            @if (TempData["UploadSummary"] is string uploadSummary)
+            {
+                <div class="mt-1 small" style="color:var(--success);" role="status">@uploadSummary</div>
+            }
+            @if (TempData["SuggestLogType"] is string suggestKey)
+            {
+                <div class="mt-1 small" style="color:var(--warn);" role="status">
+                    This log wasn't recognized well.
+                    <a asp-controller="LogTypes" asp-action="Create" asp-route-sample="@suggestKey" class="text-accent">Add it as a new log type</a>
+                    so LogLens reads it correctly next time.
+                </div>
+            }
             @if (!string.IsNullOrEmpty(Model.CorrelationId))
             {
                 <div class="mt-1">
