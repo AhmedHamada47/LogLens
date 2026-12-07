@@ -7,7 +7,7 @@
     <div class="col-lg-6">
         <div class="page-header text-center">
             <h2>Upload Logs</h2>
-            <p class="page-subtitle">Upload a Serilog file or paste log content to analyze</p>
+            <p class="page-subtitle">Upload a log file or paste log content to analyze. The format is detected automatically.</p>
         </div>
 
         <form asp-action="Upload" method="post" enctype="multipart/form-data" id="uploadForm">
@@ -34,6 +34,29 @@
                 <textarea asp-for="PastedLogs" class="form-control" rows="8"
                           placeholder="Paste your log content here..."
                           style="font-family: 'JetBrains Mono', monospace; font-size: 0.82rem; resize: vertical;"></textarea>
+            </div>
+
+            <div class="mb-4">
+                <label asp-for="Format" class="form-label">Format <span class="page-subtitle small">(optional)</span></label>
+                <select asp-for="Format" class="form-select">
+                    <option value="">Auto-detect (recommended)</option>
+                    @if (ViewBag.SavedTypeNames is List<string> savedTypes && savedTypes.Count > 0)
+                    {
+                        <optgroup label="Your log types">
+                            @foreach (var name in savedTypes)
+                            {
+                                <option value="@name">@name</option>
+                            }
+                        </optgroup>
+                    }
+                    <optgroup label="Built-in">
+                        @foreach (var name in LogLens.Services.FormatDetector.FormatNames)
+                        {
+                            <option value="@name">@name</option>
+                        }
+                    </optgroup>
+                </select>
+                <div class="page-subtitle small mt-1">A new kind of log? <a asp-controller="LogTypes" asp-action="Create" class="text-accent">Add it as a log type</a> once, and it's detected from then on.</div>
             </div>
 
             <div asp-validation-summary="All" class="text-danger mb-3"></div>

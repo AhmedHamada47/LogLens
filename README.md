@@ -98,18 +98,35 @@ Your sessions are stored in `%LOCALAPPDATA%\LogLens\loglens.db` on Windows and `
 
 ## Supported log formats
 
-The format is detected automatically from the first lines of the file:
+The format is detected automatically from the first 200 lines of the file. LogLens tries your own **log types** first, then its built-in formats, and uses the one that matches best. The session page shows which one was used (*"Detected: … · N entries"*), and the upload page has an optional **Format** choice to force one.
+
+Built-in formats:
 
 ```text
 2026-10-21 04:13:37.060 +02:00 [INF] [Source] [CorrelationId:abc] Message   ← Serilog with time zone
 2026-10-21 04:13:37 [Information] Source: Message                           ← Serilog without time zone
 2026-10-21 04:13:37 ERROR Source - Message                                   ← plain level
 [2026-10-21T04:13:37] [WARN] Message                                         ← bracketed
+┌─ 2026-10-21 04:13:37.060 +02:00 ─── [INF] ─── Source ─── CID:abc          ← box-drawn blocks (┌ ┏ ╔)
+{"@t":"2026-10-21T02:13:37Z","@mt":"User {Id} signed in","Id":5}             ← Serilog compact JSON
+{"timestamp":"…","level":"error","message":"…"}                              ← JSON lines / JSON array
+[10:00:01 INF] Message · 2026-10-21T04:13:37Z INFO … · 21/10/2026 04:13:37 … ← more text styles
 ```
 
-Lines without a timestamp are attached to the previous entry (stack traces, long SQL, and so on), up to 500 lines per entry. Short level names such as `INF`, `WRN`, `ERR`, `DBG`, `FTL` and `VRB` are recognized.
+Anything else is read as plain text: one entry per line, with the level guessed from words like ERROR or WARN. The session page then offers **"Add it as a new log type"**.
 
-Not supported yet: Serilog's JSON output (`{"@t": …}`; `.json` files are read as plain text), time-only lines such as `[10:00:01 INF]`, and day-first dates such as `21/10/2026`. Lines before the first recognized line are skipped, and a file with no recognized lines gives an empty session.
+Lines without a timestamp are attached to the previous entry (stack traces, long SQL, and so on), up to 500 lines per entry.
+
+### Log Types: teach LogLens a new log
+
+When your app starts writing a new kind of log, open **Log Types → + Add Log Type**:
+
+1. **Sample**: paste 20–200 lines, or choose a file (only the first 1 MB is read in the browser).
+2. **What LogLens found**: it works out the structure from the sample itself, not from a list of known formats: where each entry starts, the date/time style, the separator between parts, and which part is the **time, level, source, request ID and message**. Lines under an entry (stack traces, JSON bodies) stay with it, and blocks closed by a border line are understood. It also reads JSON lines (nested fields too, templates filled in) and `key=value` logs.
+3. **Preview**: the sample split into entries, with *"N entries from M lines · X% matched"*. If a part was read wrongly, choose what it really is (for example *Source* or *Message starts here*), map unusual level values (`fail` → ERROR), or edit the rule as text under **Advanced**.
+4. **Save**: from now on every upload checks it. Types can be edited, tested again, turned off or deleted. Deleting a type keeps the sessions read with it.
+
+Dates without a year (`Dec 5 10:00:01`) or time-only lines take the date from the file name when it has one (`app-20261205.log`), otherwise today. In log types, times with a time zone are shown in your computer's local time.
 
 ## How it works
 
@@ -185,15 +202,18 @@ The editable sources are in `Assets/Icon/` (`LogLens.svg` for large sizes, `LogL
 | --- | --- |
 | `Program.cs` | Startup: single instance, local server, database setup, security headers, browser and tray |
 | `Desktop/TrayIcon.cs` | Tray icon (Open / Exit) and startup error dialog |
-| `Controllers/` | Dashboard, upload, session view, entries API, trace, export, delete, and Quit (macOS) |
-| `Services/LogParserService.cs` | Streaming log parser |
+| `Controllers/` | Dashboard, upload, session view, entries API, trace, export, delete, Log Types, and Quit (macOS) |
+| `Services/LogParserService.cs`, `Services/FormatDetector.cs` | Streaming log parser; picks the best reader from the first 200 lines |
+| `Services/Readers/` | One reader per format, plus `LearnedTypeReader` for saved log types |
+| `Services/Learning/` | The pattern learner behind Log Types (entry starts, dates, parts, JSON and key=value fields) |
+| `Controllers/LogTypesController.cs`, `Views/LogTypes/` | Log Types pages: add, detect, preview, correct, save |
 | `Data/AppDbContext.cs` | SQLite schema and indexes |
 | `Models/` | Sessions, entries and view models |
 | `Views/`, `wwwroot/` | Razor pages, CSS and JavaScript (including the virtual scroller) |
 | `installer/LogLens.iss` | Inno Setup installer script (Windows) |
 | `installer/macos/` | `Info.plist` and `build-app.sh`: builds `LogLens.app` and the `.dmg` (macOS) |
 | `.github/workflows/release.yml` | Builds the Windows and Mac downloads into a draft release on `v*` tags |
-| `LogLens.Tests/` | xUnit tests for the parser |
+| `LogLens.Tests/` | xUnit tests for the parser, the readers and the learner (including 1,200 generated formats) |
 | `Assets/Icon/` | Editable SVG sources of the app icon, and the Mac icon (`LogLens.icns`) |
 | `Docs/LogLens-Desktop-Guide.html` | Full technical guide (Windows version) |
 
@@ -215,7 +235,7 @@ The editable sources are in `Assets/Icon/` (`LogLens.svg` for large sizes, `LogL
 | A page looks unstyled after updating | Refresh once without the cache: **Ctrl+F5** on Windows, **Cmd+Shift+R** on Mac. |
 | "LogLens could not start" | Another program is using port 5189. Close it, or change `DefaultPort` in `Program.cs`. |
 | Nothing happens when opening LogLens | It's probably already running: open `http://127.0.0.1:5189`. On Windows, look for the tray icon near the clock. |
-| A session is empty after uploading | None of its lines matched a supported format. See [Supported log formats](#supported-log-formats). |
+| A log is read wrongly, or as plain text | Add it as a log type: **Log Types → + Add Log Type**, or use the link on the session page. See [Log Types](#log-types-teach-loglens-a-new-log). |
 | A stack trace looks cut short | Logs uploaded with versions before 1.0.3 kept only 20 stack lines. Upload the file again. |
 | A frame from my own code has no line number | The app that wrote the log was deployed without its `.pdb` files. Include them in the deployment. |
 | The old icon still shows after updating | Windows caches icons. Delete the desktop shortcut and start LogLens from the Start Menu, or sign out and back in. |

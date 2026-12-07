@@ -1,0 +1,367 @@
+@model LogLens.Models.LogTypeEditViewModel
+@{
+    var isNew = Model.Id == null;
+    ViewData["Title"] = isNew ? "Add Log Type" : "Edit Log Type";
+}
+
+<nav class="breadcrumb-nav mb-3" aria-label="Breadcrumb">
+    <a asp-action="Index">Log Types</a>
+    <span class="breadcrumb-sep">/</span>
+    <span aria-current="page">@(isNew ? "Add" : Model.Name)</span>
+</nav>
+
+<div class="page-header">
+    <h2 class="mb-1">@(isNew ? "Add Log Type" : "Edit Log Type")</h2>
+    <p class="page-subtitle mb-0">Give LogLens a sample of the new log. It works out the structure, you check it, and save.</p>
+</div>
+
+<form asp-action="Save" method="post" id="saveForm">
+    <input type="hidden" asp-for="Id" />
+    <input type="hidden" asp-for="DefinitionJson" id="defJson" />
+    <input type="hidden" id="fileName" value="" />
+
+    <div class="glass-card p-4 mb-4">
+        <h5 class="mb-3">1. Sample</h5>
+        <div class="mb-3" style="max-width: 420px;">
+            <label asp-for="Name" class="form-label">Name</label>
+            <input asp-for="Name" class="form-control" placeholder="e.g. TeoriBox 2026 box format" maxlength="100" />
+            <span asp-validation-for="Name" class="text-danger small"></span>
+        </div>
+        <label for="sample" class="form-label">Paste 20–200 lines of the log, or choose a file</label>
+        <textarea asp-for="SampleText" id="sample" class="form-control mb-2" rows="10" spellcheck="false"
+                  placeholder="Paste log lines here..."
+                  style="font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; white-space: pre; overflow-x: auto;"></textarea>
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+            <input type="file" id="sampleFile" class="form-control form-control-sm" accept=".log,.txt,.json" style="max-width: 320px;" aria-label="Read the sample from a file" />
+            <button type="button" id="detectBtn" class="btn btn-accent">Detect pattern</button>
+            <span id="detectStatus" class="page-subtitle small" role="status"></span>
+        </div>
+        <p class="page-subtitle small mt-2 mb-0">Only the first 1 MB of a file is used. Nothing is uploaded until you save.</p>
+    </div>
+
+    <div id="stepFound" class="d-none">
+        <div class="glass-card p-4 mb-4">
+            <h5 class="mb-3">2. What LogLens found</h5>
+            <ul id="summary" class="mb-3"></ul>
+
+            <div id="textEditor" class="d-none">
+                <h6>First line of an entry, split into parts</h6>
+                <p class="page-subtitle small">If a part was read as the wrong thing, choose what it really is. "Message starts here" makes the rest of the line the message.</p>
+                <div class="table-responsive mb-3">
+                    <table class="table table-sm align-middle mb-0" style="color: var(--text-primary);">
+                        <thead><tr><th>Part</th><th>Read as</th><th style="width: 220px;">Change to</th></tr></thead>
+                        <tbody id="partsBody"></tbody>
+                    </table>
+                </div>
+                <details class="mb-2">
+                    <summary class="small">Advanced: the rule as text</summary>
+                    <div class="row g-2 mt-1">
+                        <div class="col-md-6">
+                            <label class="form-label small" for="startPattern">An entry starts at lines matching (regex)</label>
+                            <input id="startPattern" class="form-control form-control-sm" style="font-family: monospace;" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small" for="separator">Parts are separated by (regex, empty = spaces)</label>
+                            <input id="separator" class="form-control form-control-sm" style="font-family: monospace;" />
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3 mt-2 small">
+                        <label><input type="checkbox" id="requireTime" /> The first line must contain a date/time</label>
+                        <label><input type="checkbox" id="endsWithSeparator" /> An entry ends at a border line (└──, ═══, ----)</label>
+                        <label><input type="checkbox" id="dayFirstText" /> Dates are day/month (05/12 = 5 December)</label>
+                    </div>
+                </details>
+            </div>
+
+            <div id="recordEditor" class="d-none">
+                <h6>Fields</h6>
+                <p class="page-subtitle small">Each line is one record. Choose which field holds each value.</p>
+                <div class="row g-2 mb-2" id="fieldSelects"></div>
+                <div class="d-flex flex-wrap gap-3 small">
+                    <label><input type="checkbox" id="messageIsTemplate" /> The message is a template like "User {Name} logged in"</label>
+                    <label><input type="checkbox" id="dayFirstRecord" /> Dates are day/month</label>
+                </div>
+            </div>
+
+            <h6 class="mt-3">Level values</h6>
+            <p class="page-subtitle small mb-2">Values LogLens should read as a level. Common words (ERROR, WRN, info, E…) work without this.</p>
+            <table class="table table-sm align-middle mb-2" style="color: var(--text-primary); max-width: 520px;">
+                <tbody id="levelMapBody"></tbody>
+            </table>
+            <div class="d-flex gap-2 align-items-center" style="max-width: 520px;">
+                <input id="newLevelValue" class="form-control form-control-sm" placeholder="value, e.g. fail" aria-label="New level value" />
+                <select id="newLevelTarget" class="form-select form-select-sm" aria-label="Level for the new value"></select>
+                <button type="button" id="addLevelBtn" class="btn btn-sm btn-outline-secondary">Add</button>
+            </div>
+            <label class="small mt-2 d-block"><input type="checkbox" id="guessLevel" /> No level in the log: guess it from words such as "error" or "warning"</label>
+        </div>
+
+        <div class="glass-card p-4 mb-4">
+            <h5 class="mb-2">3. Preview</h5>
+            <div id="stats" class="mb-3" role="status"></div>
+            <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
+                <table class="table table-sm mb-0" style="color: var(--text-primary); font-size: 0.82rem;">
+                    <thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Request ID</th><th>Message</th></tr></thead>
+                    <tbody id="previewBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="glass-card p-4 mb-4">
+        <h5 class="mb-3">4. Save</h5>
+        <label class="d-block mb-3"><input asp-for="Enabled" /> Use this log type when uploading</label>
+        <div asp-validation-summary="All" class="text-danger mb-3"></div>
+        <button type="submit" id="saveBtn" class="btn btn-accent" disabled>Save log type</button>
+        <a asp-action="Index" class="btn btn-outline-secondary ms-2">Cancel</a>
+    </div>
+</form>
+
+@section Scripts {
+    <script>
+    (function () {
+        const token = document.querySelector('#saveForm input[name="__RequestVerificationToken"]').value;
+        const levels = ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'];
+        const roles = [['', 'Auto'], ['Time', 'Time'], ['Level', 'Level'], ['Source', 'Source'], ['CorrelationId', 'Request ID'], ['Message', 'Message starts here'], ['Ignore', 'Ignore']];
+        const roleLabel = { Time: 'Time', Level: 'Level', Source: 'Source', CorrelationId: 'Request ID', Message: 'Message', Ignore: '(not used)' };
+        const timeStyles = ['2026-12-05 10:00:00', '2026/12/05 10:00:00', '05.12.2026 10:00:00', '05/Dec/2026:10:00:00', '5 Dec 2026 10:00:00', 'Dec 5 10:00:00 (no year)', '12-05 10:00:00 (no year)', '10:00:00 (time only)'];
+        const fieldRoles = [['timeField', 'Time'], ['levelField', 'Level'], ['messageField', 'Message'], ['sourceField', 'Source'], ['correlationField', 'Request ID'], ['exceptionField', 'Stack trace']];
+
+        const $ = id => document.getElementById(id);
+        const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+
+        let def = null;
+        const initial = @Json.Serialize(Model.DefinitionJson ?? "");
+        if (initial) { try { def = JSON.parse(initial); } catch { def = null; } }
+
+        levels.forEach(l => $('newLevelTarget').appendChild(new Option(l, l)));
+
+        async function post(url, data) {
+            const fd = new FormData();
+            fd.append('__RequestVerificationToken', token);
+            Object.entries(data).forEach(([k, v]) => fd.append(k, v ?? ''));
+            const r = await fetch(url, { method: 'POST', body: fd });
+            let j = {};
+            try { j = await r.json(); } catch { }
+            if (!r.ok) throw new Error(j.error || 'Something went wrong (' + r.status + ').');
+            return j;
+        }
+
+        function setStatus(text, isError) {
+            const s = $('detectStatus');
+            s.textContent = text;
+            s.style.color = isError ? 'var(--error)' : '';
+        }
+
+        async function detect() {
+            if (!$('sample').value.trim()) { setStatus('Paste some log lines first.', true); return; }
+            setStatus('Detecting...');
+            try {
+                render(await post('@Url.Action("Learn")', { sample: $('sample').value, fileName: $('fileName').value }));
+                setStatus('Done. Check the preview below.');
+            } catch (e) { setStatus(e.message, true); }
+        }
+
+        async function refresh() {
+            if (!def || !$('sample').value.trim()) return;
+            try {
+                render(await post('@Url.Action("Preview")', { sample: $('sample').value, fileName: $('fileName').value, definitionJson: JSON.stringify(def) }));
+                setStatus('');
+            } catch (e) { setStatus(e.message, true); }
+        }
+
+        function render(j) {
+            def = j.definition;
+            def.slotRoles = def.slotRoles || {};
+            def.levelMap = def.levelMap || {};
+            $('defJson').value = JSON.stringify(def);
+            $('stepFound').classList.remove('d-none');
+            $('saveBtn').disabled = false;
+            renderSummary();
+            renderEditor(j);
+            renderLevelMap();
+            renderPreview(j);
+        }
+
+        function li(parent, text, code) {
+            const item = el('li', text);
+            if (code != null) { item.appendChild(el('code', code)); }
+            parent.appendChild(item);
+        }
+
+        function renderSummary() {
+            const ul = $('summary');
+            ul.replaceChildren();
+            if (def.kind === 'Text') {
+                li(ul, 'Text log. An entry starts at each line matching ', def.startPattern || '(any line with a date/time)');
+                if (def.timePattern >= 0) li(ul, 'Date/time style: ' + timeStyles[def.timePattern] + (def.requireTime ? ' (on the first line of every entry)' : ''));
+                else li(ul, 'No date/time found in the lines.');
+                if (def.separator) li(ul, 'Parts of the first line are separated by ', def.separator);
+                else li(ul, 'Parts of the first line are separated by spaces.');
+                if (def.endsWithSeparator) li(ul, 'Each entry ends at a border line.');
+                li(ul, 'Lines under the first line (stack traces, JSON bodies, more text) belong to the entry above.');
+            } else {
+                li(ul, def.kind === 'Json' ? 'JSON log: one JSON object per line.' : 'key=value log: one record per line.');
+                fieldRoles.forEach(([k, label]) => { if (def[k]) li(ul, label + ': field ', def[k]); });
+                if (def.messageIsTemplate) li(ul, 'The message is a template; values are filled in from the other fields.');
+            }
+            if (def.levelSlot) li(ul, 'Level: a short column with a few values (see Level values).');
+            if (def.statusSlot) li(ul, 'Level: from the HTTP status code (5xx error, 4xx warning).');
+            if (def.guessLevelFromText) li(ul, 'No level column: the level is guessed from words like "error" or "warning".');
+        }
+
+        function renderEditor(j) {
+            const isText = def.kind === 'Text';
+            $('textEditor').classList.toggle('d-none', !isText);
+            $('recordEditor').classList.toggle('d-none', isText);
+            $('guessLevel').checked = !!def.guessLevelFromText;
+
+            if (isText) {
+                $('startPattern').value = def.startPattern || '';
+                $('separator').value = def.separator || '';
+                $('requireTime').checked = !!def.requireTime;
+                $('endsWithSeparator').checked = !!def.endsWithSeparator;
+                $('dayFirstText').checked = def.dayFirst !== false;
+                const body = $('partsBody');
+                body.replaceChildren();
+                (j.headerParts || []).forEach(p => {
+                    const tr = el('tr');
+                    const td1 = el('td'); td1.appendChild(el('code', p.text)); tr.appendChild(td1);
+                    tr.appendChild(el('td', roleLabel[p.found] || p.found, p.userSet ? 'fw-semibold' : 'page-subtitle'));
+                    const td3 = el('td');
+                    const sel = el('select', null, 'form-select form-select-sm');
+                    sel.setAttribute('aria-label', 'What this part is');
+                    roles.forEach(([v, label]) => sel.appendChild(new Option(label, v)));
+                    sel.value = p.userSet ? p.found : '';
+                    sel.addEventListener('change', () => {
+                        if (sel.value) def.slotRoles[p.slot] = sel.value; else delete def.slotRoles[p.slot];
+                        refresh();
+                    });
+                    td3.appendChild(sel); tr.appendChild(td3);
+                    body.appendChild(tr);
+                });
+                if (!(j.headerParts || []).length) {
+                    const tr = el('tr'); tr.appendChild(el('td', 'No entry found in the sample yet.', 'page-subtitle')); body.appendChild(tr);
+                }
+            } else {
+                $('messageIsTemplate').checked = !!def.messageIsTemplate;
+                $('dayFirstRecord').checked = def.dayFirst !== false;
+                const box = $('fieldSelects');
+                box.replaceChildren();
+                fieldRoles.forEach(([k, label]) => {
+                    const col = el('div', null, 'col-md-4');
+                    const id = 'field_' + k;
+                    const lab = el('label', label, 'form-label small'); lab.htmlFor = id;
+                    const sel = el('select', null, 'form-select form-select-sm'); sel.id = id;
+                    sel.appendChild(new Option('(none)', ''));
+                    (j.fields || []).forEach(f => sel.appendChild(new Option(f, f)));
+                    sel.value = def[k] || '';
+                    sel.addEventListener('change', () => { def[k] = sel.value || null; refresh(); });
+                    col.appendChild(lab); col.appendChild(sel); box.appendChild(col);
+                });
+            }
+        }
+
+        function renderLevelMap() {
+            const body = $('levelMapBody');
+            body.replaceChildren();
+            const entries = Object.entries(def.levelMap || {});
+            if (!entries.length) {
+                const tr = el('tr'); tr.appendChild(el('td', 'None needed so far.', 'page-subtitle small')); body.appendChild(tr);
+                return;
+            }
+            entries.forEach(([value, level]) => {
+                const tr = el('tr');
+                const td1 = el('td'); td1.appendChild(el('code', value)); tr.appendChild(td1);
+                const td2 = el('td');
+                const sel = el('select', null, 'form-select form-select-sm');
+                sel.setAttribute('aria-label', 'Level for ' + value);
+                levels.forEach(l => sel.appendChild(new Option(l, l)));
+                sel.value = level;
+                sel.addEventListener('change', () => { def.levelMap[value] = sel.value; refresh(); });
+                td2.appendChild(sel); tr.appendChild(td2);
+                const td3 = el('td', null, 'text-end');
+                const btn = el('button', 'Remove', 'btn btn-sm btn-outline-secondary'); btn.type = 'button';
+                btn.addEventListener('click', () => { delete def.levelMap[value]; refresh(); });
+                td3.appendChild(btn); tr.appendChild(td3);
+                body.appendChild(tr);
+            });
+        }
+
+        function badgeClass(level) {
+            const l = (level || '').toLowerCase();
+            return 'level-badge badge-' + (['error', 'warn', 'info', 'debug', 'fatal', 'trace'].includes(l) ? l : 'info');
+        }
+
+        function renderPreview(j) {
+            const s = j.stats;
+            const box = $('stats');
+            box.replaceChildren();
+            const good = s.score >= 80, ok = s.score >= 50;
+            const head = el('strong', s.entries.toLocaleString() + ' entries from ' + s.lines.toLocaleString() + ' lines · ' + s.matchedPercent + '% of lines matched');
+            head.style.color = good ? 'var(--success)' : ok ? 'var(--warn)' : 'var(--error)';
+            box.appendChild(head);
+            if (s.unmatched > 0) box.appendChild(el('div', s.unmatched + ' line(s) belong to no entry (before the first one, or outside a closed block).', 'page-subtitle small'));
+            if (s.odd > 0) box.appendChild(el('div', s.odd + ' line(s) were added to an entry but look like they could start their own. Check the start pattern.', 'page-subtitle small'));
+            if (j.error) box.appendChild(el('div', j.error, 'text-danger small'));
+            if (j.entries.length < s.entries) box.appendChild(el('div', 'Showing the first ' + j.entries.length + ' entries.', 'page-subtitle small'));
+
+            const body = $('previewBody');
+            body.replaceChildren();
+            j.entries.forEach(e => {
+                const tr = el('tr');
+                tr.appendChild(el('td', e.time || '(no time)', 'text-nowrap'));
+                const lv = el('td'); lv.appendChild(el('span', e.level, badgeClass(e.level))); tr.appendChild(lv);
+                tr.appendChild(el('td', e.source));
+                tr.appendChild(el('td', e.correlationId || ''));
+                const msg = el('td');
+                const pre = el('div', e.message);
+                pre.style.whiteSpace = 'pre-wrap'; pre.style.maxHeight = '8em'; pre.style.overflow = 'auto';
+                msg.appendChild(pre);
+                if (e.stackLines > 0) msg.appendChild(el('div', 'stack trace: ' + e.stackLines + ' lines', 'page-subtitle small'));
+                tr.appendChild(msg);
+                body.appendChild(tr);
+            });
+        }
+
+        $('detectBtn').addEventListener('click', detect);
+
+        $('sampleFile').addEventListener('change', async () => {
+            const f = $('sampleFile').files[0];
+            if (!f) return;
+            $('sample').value = await f.slice(0, 1024 * 1024).text();
+            $('fileName').value = f.name;
+            if (!$('Name').value) $('Name').value = f.name.replace(/[-_.]?\d{8}.*$|\.[^.]+$/g, '');
+            detect();
+        });
+
+        const bindText = (id, key, transform) => $(id).addEventListener('change', () => {
+            if (!def) return;
+            def[key] = transform($(id));
+            if (key === 'separator' && def.separator && !(def.maxCells > 1)) def.maxCells = 20;
+            refresh();
+        });
+        bindText('startPattern', 'startPattern', e => e.value || null);
+        bindText('separator', 'separator', e => e.value || null);
+        bindText('requireTime', 'requireTime', e => e.checked);
+        bindText('endsWithSeparator', 'endsWithSeparator', e => e.checked);
+        bindText('dayFirstText', 'dayFirst', e => e.checked);
+        bindText('dayFirstRecord', 'dayFirst', e => e.checked);
+        bindText('messageIsTemplate', 'messageIsTemplate', e => e.checked);
+        bindText('guessLevel', 'guessLevelFromText', e => e.checked);
+
+        $('addLevelBtn').addEventListener('click', () => {
+            const v = $('newLevelValue').value.trim().toLowerCase();
+            if (!def || !v) return;
+            def.levelMap[v] = $('newLevelTarget').value;
+            $('newLevelValue').value = '';
+            refresh();
+        });
+
+        $('saveForm').addEventListener('submit', () => { if (def) $('defJson').value = JSON.stringify(def); });
+
+        if (def) refresh();
+        else if ($('sample').value.trim()) detect();
+    })();
+    </script>
+}
