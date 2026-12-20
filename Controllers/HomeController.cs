@@ -26,6 +26,7 @@ public class HomeController : Controller
                 Name = s.Name,
                 CreatedAt = s.CreatedAt,
                 SourceFileName = s.SourceFileName,
+                DetectedFormat = s.DetectedFormat,
                 TotalCount = s.Entries.Count,
                 ErrorCount = s.Entries.Count(e => e.Level == "ERROR" || e.Level == "FATAL"),
                 WarnCount = s.Entries.Count(e => e.Level == "WARN")

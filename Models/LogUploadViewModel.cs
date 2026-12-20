@@ -13,4 +13,8 @@ public class LogUploadViewModel
     // Optional: defaults to the uploaded file name (or a timestamp for pasted logs)
     [MaxLength(200)]
     public string? SessionName { get; set; }
+
+    // Empty means detect automatically
+    [MaxLength(100)]
+    public string? Format { get; set; }
 }

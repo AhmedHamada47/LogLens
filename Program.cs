@@ -57,6 +57,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite($"Data Source={dbPath}"));
 
 builder.Services.AddSingleton<LogParserService>();
+builder.Services.AddScoped<LogTypeService>();
+builder.Services.AddMemoryCache();
 
 builder.Services.AddResponseCompression();
 
@@ -114,6 +116,44 @@ using (var scope = app.Services.CreateScope())
         cmd.ExecuteNonQuery();
 
         cmd.CommandText = "INSERT INTO SchemaVersion (Version) VALUES (2)";
+        cmd.ExecuteNonQuery();
+    }
+
+    if (schemaVersion < 3)
+    {
+        cmd.CommandText = "PRAGMA table_info(LogSessions)";
+        bool hasDetectedFormat = false;
+        using (var rdr = cmd.ExecuteReader())
+        {
+            while (rdr.Read())
+                if (rdr.GetString(1) == "DetectedFormat") hasDetectedFormat = true;
+        }
+        if (!hasDetectedFormat)
+        {
+            cmd.CommandText = "ALTER TABLE LogSessions ADD COLUMN DetectedFormat TEXT";
+            cmd.ExecuteNonQuery();
+        }
+
+        cmd.CommandText = "INSERT INTO SchemaVersion (Version) VALUES (3)";
+        cmd.ExecuteNonQuery();
+    }
+
+    if (schemaVersion < 4)
+    {
+        // Saved log types; same columns EnsureCreated makes for a new database
+        cmd.CommandText = @"
+            CREATE TABLE IF NOT EXISTS LogTypes (
+                Id INTEGER NOT NULL CONSTRAINT PK_LogTypes PRIMARY KEY AUTOINCREMENT,
+                Name TEXT NOT NULL,
+                Enabled INTEGER NOT NULL,
+                DefinitionJson TEXT NOT NULL,
+                SampleText TEXT NULL,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            )";
+        cmd.ExecuteNonQuery();
+
+        cmd.CommandText = "INSERT INTO SchemaVersion (Version) VALUES (4)";
         cmd.ExecuteNonQuery();
     }
 

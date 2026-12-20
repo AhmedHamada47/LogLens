@@ -1475,3 +1475,152 @@ kbd {
 .shortcut-desc {
     color: var(--text-secondary);
 }
+
+/* ===== SESSION VIEW: two fixed filter rows, sources, grouping ===== */
+.filter-row-top {
+    flex-wrap: nowrap;
+}
+
+.filter-row-top .filter-pills {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.filter-extras {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-shrink: 0;
+}
+
+.sources-menu {
+    position: relative;
+}
+
+.sources-menu > summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+}
+
+.sources-menu > summary::-webkit-details-marker { display: none; }
+
+.sources-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 20;
+    width: 360px;
+    max-width: 90vw;
+    padding: 0.75rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.sources-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    margin-bottom: 0.5rem;
+}
+
+.sources-list {
+    max-height: 280px;
+    overflow-y: auto;
+}
+
+.sources-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.2rem 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.sources-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+}
+
+.group-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    margin: 0;
+}
+
+.group-badge,
+.copy-btn {
+    font-size: 0.62rem;
+    font-weight: 600;
+    padding: 0 0.4rem;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+    line-height: 1.6;
+}
+
+.group-badge:hover,
+.copy-btn:hover {
+    border-color: var(--accent);
+}
+
+.copy-btn {
+    margin-left: 0.4rem;
+    text-transform: none;
+    letter-spacing: 0;
+    vertical-align: middle;
+}
+
+.ts-day {
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+/* Top Errors: two lines per message, clickable */
+.err-search {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid rgba(30, 45, 61, 0.3);
+    cursor: pointer;
+    color: inherit;
+}
+
+.err-search:hover .err-msg { color: var(--text-primary); }
+
+.err-search .err-msg {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+}
+
+.error-summary-compact { max-height: 170px; }
+
+/* The shortcut row wraps instead of running off a narrow window */
+.kbd-hint { flex-wrap: wrap; row-gap: 0.25rem; }
+
+@media (max-width: 767px) {
+    .filter-row-top { flex-wrap: wrap; }
+}
