@@ -180,7 +180,7 @@ Then run `publish.bat`. It publishes the app and builds `installer/output/LogLen
 On a Mac:
 
 ```bash
-bash installer/macos/build-app.sh osx-arm64 1.1.0
+bash installer/macos/build-app.sh osx-arm64 1.2.0
 ```
 
 Use `osx-x64` for Intel Macs. Output: `installer/output/LogLens-mac-AppleSilicon.dmg` (or `-Intel.dmg`). The app is ad-hoc signed, which is free and needs no Apple account.
@@ -250,6 +250,7 @@ The editable sources are in `Assets/Icon/` (`LogLens.svg` for large sizes, `LogL
 
 | Version | Changes |
 | --- | --- |
+| **1.2.0** | **Reads any log.** New built-in formats (box-drawn TeoriBox logs, Serilog compact JSON, JSON lines, more text styles). Unknown formats are **learned automatically** on upload, and a **format change partway through a file** is followed. New **Log Types** page to teach, check and correct a format. Also reads `.out`, `.csv`, `.ndjson`, `.jsonl`, `.gz` and `.zip`, UTF-16/ANSI text, pretty-printed JSON and free text in paragraphs. Session view: **Sources** filter, **one row per request**, dates for logs covering several days, copy buttons, clickable Top Errors. Fixed: the Activity timeline was always empty; empty sessions now say why. Logs that were read before give the same result. |
 | **1.1.0** | **macOS version** for Apple Silicon (M1 or newer) and Intel Macs, as a `.dmg` with drag-to-install. On Mac, LogLens lives in the browser with a **Quit LogLens** button (no Dock or tray icon). Windows is unchanged. |
 | **1.0.3** | Opened log entries stay open while you scroll, with a single scrollbar. Stack traces now show each inner exception as its own group (root cause first) with its type and message, mark where it **failed** and the first frame in **your code**, show `File.cs : line N` on every frame, and number frames without gaps. Long stack traces are kept up to 500 lines (was 20). Fixed: the [stack] button did nothing. |
 | **1.0.2** | New modern "Lens" app icon, with simplified artwork for the tray and taskbar, and a matching browser tab icon. Fixed: an empty `[CorrelationId:]` was saved as the ID `:`, which made unrelated entries (startup, background jobs) look like one request in Trace and the correlation filter. Existing sessions are cleaned up automatically on first start. |
