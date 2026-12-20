@@ -21,8 +21,8 @@
                 <div class="upload-zone" id="dropZone" role="button" tabindex="0" aria-label="Drop zone for log file upload">
                     <div class="upload-icon" aria-hidden="true">&#128196;</div>
                     <p class="mb-1 fw-medium">Drag & drop a log file here</p>
-                    <p class="page-subtitle small mb-0">or click to browse &middot; .log, .txt, .json up to 500 MB</p>
-                    <input asp-for="LogFile" class="form-control d-none" id="fileInput" accept=".log,.txt,.json" aria-label="Log file input" />
+                    <p class="page-subtitle small mb-0">or click to browse &middot; .log, .txt, .json, .out, .csv, .jsonl, or packed as .gz / .zip &middot; up to 500 MB</p>
+                    <input asp-for="LogFile" class="form-control d-none" id="fileInput" accept=".log,.txt,.json,.out,.csv,.ndjson,.jsonl,.gz,.zip" aria-label="Log file input" />
                     <div id="fileName" class="mt-2 fw-bold" style="display:none; color: var(--success);"></div>
                 </div>
             </div>

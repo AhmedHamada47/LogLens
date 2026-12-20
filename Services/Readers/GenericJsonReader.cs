@@ -39,10 +39,13 @@ public class GenericJsonReader : ILogFormatReader
         return total > 0 && jsonLines > 0 ? 0.75f * jsonLines / total : 0f;
     }
 
-    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining)
+    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining) =>
+        ReadLines(EnumerateLines(bufferedLines, remaining));
+
+    public IEnumerable<LogEntry> ReadLines(IEnumerable<string> lines)
     {
         // Check if it's a JSON array
-        var allLines = EnumerateLines(bufferedLines, remaining);
+        var allLines = lines;
         var enumerator = allLines.GetEnumerator();
 
         if (!enumerator.MoveNext()) yield break;

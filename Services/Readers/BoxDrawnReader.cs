@@ -59,12 +59,15 @@ public class BoxDrawnReader : ILogFormatReader
         return 0f;
     }
 
-    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining)
+    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining) =>
+        ReadLines(EnumerateLines(bufferedLines, remaining));
+
+    public IEnumerable<LogEntry> ReadLines(IEnumerable<string> lines)
     {
         LogEntry? current = null;
         bool inException = false;
 
-        foreach (var line in EnumerateLines(bufferedLines, remaining))
+        foreach (var line in lines)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
 

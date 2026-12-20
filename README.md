@@ -54,7 +54,7 @@ Requires macOS 12 Monterey or newer. Nothing else to install.
 
 ## Using LogLens
 
-1. Click **+ Upload Logs**, then drag and drop a `.log`, `.txt` or `.json` file (up to 500 MB) or paste log text. **Session Name** is optional and defaults to the file name.
+1. Click **+ Upload Logs**, then drag and drop a log file (up to 500 MB) or paste log text. Accepted: `.log`, `.txt`, `.json`, `.out`, `.csv`, `.ndjson`, `.jsonl`, and the same packed as `.gz` or `.zip` (every log file inside a `.zip` is read). **Session Name** is optional and defaults to the file name.
 2. Click **Parse & Analyze**. A 47 MB log (~216,000 entries) takes a few seconds.
 3. In the session view:
    - filter by **ERROR / WARN / INFO**, search text or regex, and limit by time range
@@ -113,7 +113,13 @@ Built-in formats:
 [10:00:01 INF] Message · 2026-10-21T04:13:37Z INFO … · 21/10/2026 04:13:37 … ← more text styles
 ```
 
-Anything else is read as plain text: one entry per line, with the level guessed from words like ERROR or WARN. The session page then offers **"Add it as a new log type"**.
+When none of these fits well, LogLens **learns the structure from the file itself** on upload (dates, levels, sources, request IDs, messages, JSON or `key=value` fields) and reads it right away; the session page offers to **save it as a log type**. Text with no structure at all is read as plain text: one entry per line, or one per paragraph when the text is written in blocks, with the level guessed from words like ERROR or WARN.
+
+More that is handled automatically:
+
+- **Format changes inside a file**: when the format changes partway (for example after an update of your app), LogLens notices it at the exact line and reads the rest with the new format. The session shows both, e.g. *"Classic text (lines 1–8,000) → Serilog compact JSON (CLEF) (lines 8,001–9,500)"*. Long SQL or data dumps inside an entry are not mistaken for a new format.
+- **Pretty-printed JSON** objects that span several lines.
+- **Text encodings**: UTF-8, UTF-16 (with or without a byte-order mark) and older ANSI files.
 
 Lines without a timestamp are attached to the previous entry (stack traces, long SQL, and so on), up to 500 lines per entry.
 
@@ -223,7 +229,7 @@ The editable sources are in `Assets/Icon/` (`LogLens.svg` for large sizes, `LogL
 - CSRF protection via `[AutoValidateAntiforgeryToken]`
 - Content Security Policy, `X-Frame-Options` and `X-Content-Type-Options` headers
 - Server-side JSON encoding for all values written into scripts
-- Input validation and an upload extension allowlist (`.log`, `.txt`, `.json`)
+- Input validation and an upload extension allowlist (`.log`, `.txt`, `.json`, `.out`, `.csv`, `.ndjson`, `.jsonl`, `.gz`, `.zip`); packed files are limited to 4 GB unpacked and 500 files
 
 ## Troubleshooting
 

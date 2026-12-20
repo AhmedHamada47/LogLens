@@ -48,14 +48,17 @@ public class ClassicTextReader : ILogFormatReader
         return matched / (float)total;
     }
 
-    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining)
+    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining) =>
+        ReadLines(EnumerateLines(bufferedLines, remaining));
+
+    public IEnumerable<LogEntry> ReadLines(IEnumerable<string> lines)
     {
         LogEntry? current = null;
         int continuationCount = 0;
         Regex? detectedPattern = null;
         int detectLines = 0;
 
-        foreach (var line in EnumerateLines(bufferedLines, remaining))
+        foreach (var line in lines)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
 

@@ -9,6 +9,7 @@ using LogLens.Data;
 using LogLens.Models;
 using LogLens.Services;
 using LogLens.Services.Learning;
+using LogLens.Services.Input;
 
 namespace LogLens.Controllers;
 
@@ -20,8 +21,6 @@ public class LogsController : Controller
     private readonly ILogger<LogsController> _logger;
     private readonly LogTypeService _logTypes;
     private readonly IMemoryCache _cache;
-
-    private static readonly string[] AllowedExtensions = [".log", ".txt", ".json"];
 
     // Below this, the upload page offers to add the file as a new log type
     private const float WellRecognizedScore = 0.5f;
@@ -67,10 +66,9 @@ public class LogsController : Controller
                 ModelState.AddModelError("LogFile", "The uploaded file is empty.");
                 return View(model);
             }
-            var ext = Path.GetExtension(model.LogFile.FileName).ToLowerInvariant();
-            if (!AllowedExtensions.Contains(ext))
+            if (!LogFileOpener.IsAllowed(model.LogFile.FileName))
             {
-                ModelState.AddModelError("LogFile", "Only .log, .txt, and .json files are allowed.");
+                ModelState.AddModelError("LogFile", "Allowed files: " + string.Join(", ", LogFileOpener.AllowedExtensions) + ".");
                 return View(model);
             }
 
@@ -106,24 +104,32 @@ public class LogsController : Controller
         try
         {
             var format = FormatDetector.FormatNames.Contains(model.Format) || savedTypeNames.Contains(model.Format) ? model.Format : null;
-            var savedReaders = await _logTypes.GetEnabledReadersAsync(FileNameDate.Extract(model.LogFile?.FileName));
-            var (formatName, count, confidence, sample) = await StreamInsertEntries(stream, session.Id, format, savedReaders);
+            var uploadName = model.LogFile?.FileName ?? "pasted.log";
+            var summary = await StreamInsertEntries(LogFileOpener.Open(uploadName, stream), uploadName, session.Id, format);
+            var formatName = summary.FormatName;
 
             session.DetectedFormat = formatName.Length > 100 ? formatName[..100] : formatName;
             await _db.SaveChangesAsync();
 
-            TempData["UploadSummary"] = $"{(format == null ? "Detected" : "Read as")}: {formatName} · {count:N0} entries";
-            if (format == null && sample.Count > 0 && (formatName == FormatDetector.FallbackName || confidence < WellRecognizedScore))
-                TempData["SuggestLogType"] = Controllers.LogTypesController.KeepSample(_cache, sample);
+            var files = summary.FileCount > 1 ? $"{summary.FileCount} files · " : "";
+            TempData["UploadSummary"] = $"{(format == null ? "Detected" : "Read as")}: {files}{formatName} · {summary.Count:N0} entries";
+            if (format == null && summary.Sample.Count > 0 &&
+                (summary.LearnedAutomatically || formatName == FormatDetector.FallbackName || summary.Confidence < WellRecognizedScore))
+            {
+                TempData["SuggestLogType"] = Controllers.LogTypesController.KeepSample(_cache, summary.Sample);
+                if (summary.LearnedAutomatically) TempData["LearnedAutomatically"] = "1";
+            }
             _logger.LogInformation("Imported log session {SessionId} ({SessionName}) as {Format}, {Count} entries",
-                session.Id, sessionName, formatName, count);
+                session.Id, sessionName, formatName, summary.Count);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to parse log session {SessionId}", session.Id);
             _db.LogSessions.Remove(session);
             await _db.SaveChangesAsync();
-            ModelState.AddModelError("", "Failed to parse the log file. Please check the format and try again.");
+            ModelState.AddModelError("", ex is InvalidDataException
+                ? "The file could not be unpacked: " + ex.Message
+                : "Failed to parse the log file. Please check the format and try again.");
             return View(model);
         }
         finally
@@ -134,8 +140,7 @@ public class LogsController : Controller
         return RedirectToAction("View", new { id = session.Id });
     }
 
-    private async Task<(string formatName, int count, float confidence, IReadOnlyList<string> sample)> StreamInsertEntries(
-        Stream stream, int sessionId, string? format, IReadOnlyList<Services.Readers.ILogFormatReader> savedReaders)
+    private async Task<ImportSummary> StreamInsertEntries(IEnumerable<LogFilePart> parts, string uploadName, int sessionId, string? format)
     {
         await using var conn = new SqliteConnection(_db.Database.GetConnectionString());
         await conn.OpenAsync();
@@ -163,23 +168,45 @@ public class LogsController : Controller
         insert.Parameters.AddRange(new[] { pTs, pLvl, pSrc, pMsg, pSt, pCid, pRaw, pSid });
         await insert.PrepareAsync();
 
-        var result = _parser.Parse(stream, format, savedReaders);
-        int count = 0;
-        foreach (var entry in result.Entries)
+        int count = 0, fileCount = 0;
+        var formats = new List<string>();
+        float confidence = 1f;
+        IReadOnlyList<string> sample = [];
+        bool learned = false;
+
+        foreach (var part in parts)
         {
-            count++;
-            pTs.Value = entry.Timestamp.ToString("o");
-            pLvl.Value = entry.Level;
-            pSrc.Value = entry.Source ?? "";
-            pMsg.Value = entry.Message;
-            pSt.Value = (object?)entry.StackTrace ?? DBNull.Value;
-            pCid.Value = (object?)entry.CorrelationId ?? DBNull.Value;
-            pRaw.Value = (object?)entry.RawLine ?? DBNull.Value;
-            await insert.ExecuteNonQueryAsync();
+            fileCount++;
+            // Dates without a year (or time-only lines) take the date from the file's own name, else the upload's
+            var baseDate = FileNameDate.Extract(part.Name) ?? FileNameDate.Extract(uploadName);
+            var savedReaders = await _logTypes.GetEnabledReadersAsync(baseDate);
+            var result = _parser.Parse(part.Stream, format, savedReaders, baseDate);
+
+            foreach (var entry in result.Entries)
+            {
+                count++;
+                pTs.Value = entry.Timestamp.ToString("o");
+                pLvl.Value = entry.Level;
+                pSrc.Value = entry.Source ?? "";
+                pMsg.Value = entry.Message;
+                pSt.Value = (object?)entry.StackTrace ?? DBNull.Value;
+                pCid.Value = (object?)entry.CorrelationId ?? DBNull.Value;
+                pRaw.Value = (object?)entry.RawLine ?? DBNull.Value;
+                await insert.ExecuteNonQueryAsync();
+            }
+
+            var described = result.Info?.Describe(result.FormatName) ?? result.FormatName;
+            if (!formats.Contains(described)) formats.Add(described);
+
+            // The first part decides the suggestion, unless a later one had to be learned
+            var learnedSegment = result.Info?.Segments.FirstOrDefault(s => s.LearnedDefinition != null);
+            if (fileCount == 1) { confidence = result.Confidence; sample = result.SampleLines ?? []; }
+            if (learnedSegment != null && !learned) { learned = true; sample = learnedSegment.SampleLines; }
         }
 
         await transaction.CommitAsync();
-        return (result.FormatName, count, result.Confidence, result.SampleLines ?? []);
+        var formatName = formats.Count == 0 ? FormatDetector.FallbackName : string.Join(" + ", formats);
+        return new ImportSummary(formatName, count, confidence, sample, learned, fileCount);
     }
 
     [HttpGet]
