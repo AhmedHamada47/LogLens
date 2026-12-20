@@ -33,9 +33,12 @@ public class ClefJsonReader : ILogFormatReader
         return total > 0 && clef > 0 ? 0.9f * clef / total : 0f;
     }
 
-    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining)
+    public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining) =>
+        ReadLines(EnumerateLines(bufferedLines, remaining));
+
+    public IEnumerable<LogEntry> ReadLines(IEnumerable<string> lines)
     {
-        foreach (var line in EnumerateLines(bufferedLines, remaining))
+        foreach (var line in lines)
         {
             var trimmed = line.TrimStart();
             if (!trimmed.StartsWith('{')) continue;

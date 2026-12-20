@@ -218,6 +218,20 @@ public static class PatternLearner
         }
         if (def.Separator == null)
         {
+            // CSV-style logs: commas or semicolons, the same number on (nearly) every line
+            foreach (var candidate in new[] { @"\s*,\s*", @"\s*;\s*" })
+            {
+                var rx = new Regex(candidate);
+                var counts = work.Select(w => rx.Matches(w).Count).ToList();
+                var mode = counts.GroupBy(c => c).OrderByDescending(g => g.Count()).First();
+                if (mode.Key < 2 || mode.Count() < headers.Count * 0.9) continue;
+                def.Separator = candidate;
+                def.MaxCells = mode.Key + 1;
+                break;
+            }
+        }
+        if (def.Separator == null)
+        {
             // "INFO:demo.app:message": colons right after the first word
             var colonCounts = work.Select(w =>
             {

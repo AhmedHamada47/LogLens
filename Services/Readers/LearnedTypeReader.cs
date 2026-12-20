@@ -57,6 +57,8 @@ public class LearnedTypeReader : ILogFormatReader
     public IEnumerable<LogEntry> ReadEntries(IReadOnlyList<string> bufferedLines, StreamReader remaining) =>
         Read(EnumerateLines(bufferedLines, remaining), new ParseStats());
 
+    public IEnumerable<LogEntry> ReadLines(IEnumerable<string> lines) => Read(lines, new ParseStats());
+
     public IEnumerable<LogEntry> Read(IEnumerable<string> lines, ParseStats stats) =>
         _def.Kind == LogTypeDefinition.KindText ? ReadText(lines, stats) : ReadRecords(lines, stats);
 
@@ -161,6 +163,23 @@ public class LearnedTypeReader : ILogFormatReader
 
     private static string CellOf(string slot) => slot[..slot.IndexOf('.')];
 
+    // With a separator, a cell holding one word, with more cells after it, is a field (a source), not the message:
+    // the message is the free text that comes last ("2026-12-05,INFO,Orders,Order failed")
+    private bool IsLoneWordBeforeMoreCells(List<LinePart> parts, int i)
+    {
+        if (_separator == null || parts[i].Kind is not (PartKind.Word or PartKind.Dotted)) return false;
+        var cell = CellOf(parts[i].Slot);
+        int inCell = 0;
+        bool later = false;
+        foreach (var p in parts)
+        {
+            var c = CellOf(p.Slot);
+            if (c == cell) inCell++;
+            else if (int.Parse(c[1..]) > int.Parse(cell[1..])) later = true;
+        }
+        return inCell == 1 && later;
+    }
+
     private Pending StartEntry(string line, TimestampMatch? ts, List<(LinePart, string)>? roles = null)
     {
         var p = new Pending { Header = line, Timestamp = ts?.Value ?? default };
@@ -199,7 +218,8 @@ public class LearnedTypeReader : ILogFormatReader
             bool consumed = !startMessageNext && part.Kind != PartKind.Quoted &&
                 ((_structured.Contains(part.Slot) && HeaderTokenizer.IsStructuredKind(part.Kind))
                  || (_wordSlots.Contains(part.Slot) && part.Kind is PartKind.Word or PartKind.Dotted or PartKind.Bracket)
-                 || part.Kind == PartKind.Time);
+                 || part.Kind == PartKind.Time
+                 || (messageStart < 0 && IsLoneWordBeforeMoreCells(parts, i)));
             if (!consumed)
             {
                 // A second unknown part after the message: the message really runs to the end of the line
