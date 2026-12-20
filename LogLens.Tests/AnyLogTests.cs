@@ -196,6 +196,22 @@ public class AnyLogTests
         Assert.Contains("Søren Ærø", e[0].Message);
     }
 
+    [Fact]
+    public void DayFirstDatesDoNotDependOnTheComputersDateFormat()
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("en-US");
+            var (_, e) = ParseAll("21/10/2026 10:00:00 INFO one\n21/10/2026 10:00:01 WARN two\n");
+            Assert.Equal(new DateTime(2026, 10, 21, 10, 0, 0), e[0].Timestamp);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+    }
+
     // ── 5. Multi-line JSON ──
 
     [Fact]

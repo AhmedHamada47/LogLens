@@ -24,6 +24,10 @@ public class TimeOnlyTextReader : ILogFormatReader
 
     private static readonly Regex[] Patterns = [TimeOnlyPattern, IsoTPattern, DayFirstPattern];
 
+    private static readonly string[] DayFirstFormats =
+        new[] { "/", ".", "-" }.SelectMany(sep => new[] { "", ".f", ".ff", ".fff", ".ffff", ".fffff", ".ffffff", ".fffffff" }
+            .Select(frac => $"dd'{sep}'MM'{sep}'yyyy HH:mm:ss{frac}")).ToArray();
+
     private const int MaxContinuationLines = 500;
 
     private static readonly Regex ExceptionHeader = new(
@@ -64,7 +68,14 @@ public class TimeOnlyTextReader : ILogFormatReader
 
                 var tsStr = m.Groups["ts"].Value;
                 DateTime ts = default;
-                if (DateTimeOffset.TryParse(tsStr, out var dto))
+                // Day-first dates are read with fixed patterns: the computer's own date order must not decide
+                if (p == DayFirstPattern)
+                {
+                    if (DateTime.TryParseExact(tsStr.Replace(',', '.'), DayFirstFormats, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.None, out var dayFirst))
+                        ts = dayFirst;
+                }
+                else if (DateTimeOffset.TryParse(tsStr, out var dto))
                     ts = dto.LocalDateTime;
                 else if (TimeSpan.TryParse(tsStr, out var timeOnly))
                     ts = DateTime.Today.Add(timeOnly);
