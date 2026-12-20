@@ -4,8 +4,45 @@
     var fromStr = Model.FromTime;
     var toStr = Model.ToTime;
     var hasFilters = !string.IsNullOrEmpty(Model.SearchTerm) || !string.IsNullOrEmpty(Model.Level) ||
-                     !string.IsNullOrEmpty(Model.CorrelationId) || !string.IsNullOrEmpty(fromStr) || !string.IsNullOrEmpty(toStr) || Model.UseRegex;
+                     !string.IsNullOrEmpty(Model.CorrelationId) || !string.IsNullOrEmpty(fromStr) || !string.IsNullOrEmpty(toStr) || Model.UseRegex ||
+                     Model.HiddenSources.Count > 0;
     var timelineJson = System.Text.Json.JsonSerializer.Serialize(Model.Timeline);
+
+    // A time-only value from an old link, in a log that covers several days: put it on the first day
+    string? DateTimeValue(string? v) =>
+        string.IsNullOrEmpty(v) ? v : v.Length == 5 && Model.FirstMinute?.Length >= 10 ? Model.FirstMinute[..10] + "T" + v : v;
+    if (Model.SpansMultipleDays) { fromStr = DateTimeValue(fromStr); toStr = DateTimeValue(toStr); }
+
+    // Links that keep the current filters (hidden sources and grouping included)
+    string ViewUrl(string? level, bool keepSearch = true)
+    {
+        var q = new List<KeyValuePair<string, string?>>();
+        if (!string.IsNullOrEmpty(level)) q.Add(new("level", level));
+        if (keepSearch && !string.IsNullOrEmpty(Model.SearchTerm)) q.Add(new("search", Model.SearchTerm));
+        if (keepSearch && Model.UseRegex) q.Add(new("useRegex", "true"));
+        if (keepSearch && !string.IsNullOrEmpty(Model.CorrelationId)) q.Add(new("correlationId", Model.CorrelationId));
+        if (keepSearch && !string.IsNullOrEmpty(fromStr)) q.Add(new("from", fromStr));
+        if (keepSearch && !string.IsNullOrEmpty(toStr)) q.Add(new("to", toStr));
+        q.Add(new("sortBy", Model.SortBy));
+        q.Add(new("sortOrder", Model.SortOrder));
+        foreach (var h in Model.HiddenSources) q.Add(new("hide", h));
+        if (Model.GroupByRequest) q.Add(new("group", "true"));
+        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(Url.Action("View", new { id = Model.SessionId })!, q);
+    }
+
+    string ExportUrl(string format)
+    {
+        var q = new List<KeyValuePair<string, string?>> { new("format", format) };
+        if (!string.IsNullOrEmpty(Model.SearchTerm)) q.Add(new("search", Model.SearchTerm));
+        if (!string.IsNullOrEmpty(Model.Level)) q.Add(new("level", Model.Level));
+        foreach (var h in Model.HiddenSources) q.Add(new("hide", h));
+        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(Url.Action("Export", new { id = Model.SessionId })!, q);
+    }
+
+    // Sources list: the most common ones, plus any hidden source not among them
+    var sourceList = Model.SourceCounts.ToList();
+    foreach (var h in Model.HiddenSources.Where(h => sourceList.All(s => s.Source != h)))
+        sourceList.Add(new LogLens.Models.SourceCount { Source = h, Count = 0 });
 }
 
 <!-- Breadcrumb -->
@@ -65,12 +102,8 @@
     </div>
     <div class="d-flex gap-2 align-items-center">
         <button class="density-toggle" id="densityToggle" title="Toggle row density" aria-pressed="false">Compact</button>
-        <a asp-action="Export" asp-route-id="@Model.SessionId" asp-route-format="csv"
-           asp-route-search="@Model.SearchTerm" asp-route-level="@Model.Level"
-           class="btn btn-sm btn-outline-secondary">CSV</a>
-        <a asp-action="Export" asp-route-id="@Model.SessionId" asp-route-format="json"
-           asp-route-search="@Model.SearchTerm" asp-route-level="@Model.Level"
-           class="btn btn-sm btn-outline-secondary">JSON</a>
+        <a href="@ExportUrl("csv")" class="btn btn-sm btn-outline-secondary">CSV</a>
+        <a href="@ExportUrl("json")" class="btn btn-sm btn-outline-secondary">JSON</a>
     </div>
 </div>
 
@@ -105,12 +138,13 @@
                                 <span class="insight-hint">@Model.ErrorSummary.Count unique</span>
                             </div>
                             <div class="error-summary-compact">
-                                @foreach (var err in Model.ErrorSummary.Take(5))
+                                @foreach (var err in Model.ErrorSummary)
                                 {
-                                    <div class="err-row">
+                                    var searchText = err.Message.Length > 60 ? err.Message[..60] : err.Message;
+                                    <button type="button" class="err-row err-search" data-search="@searchText" title="@err.Message&#10;&#10;Click to show these entries">
                                         <span class="err-count">@err.Count&times;</span>
-                                        <span class="err-msg" title="@err.Message">@(err.Message.Length > 80 ? err.Message[..80] + "..." : err.Message)</span>
-                                    </div>
+                                        <span class="err-msg">@err.Message</span>
+                                    </button>
                                 }
                             </div>
                         </div>
@@ -128,26 +162,62 @@
         {
             <input type="hidden" name="correlationId" value="@Model.CorrelationId" />
         }
-        <div class="filter-row">
+        <input type="hidden" name="group" id="groupInput" value="@(Model.GroupByRequest ? "true" : "false")" />
+        <div id="hiddenSourceInputs">
+            @foreach (var h in Model.HiddenSources)
+            {
+                <input type="hidden" name="hide" value="@h" />
+            }
+        </div>
+        <div class="filter-row filter-row-top">
             <div class="filter-pills" role="tablist" aria-label="Level filter">
-                <a asp-action="View" asp-route-id="@Model.SessionId"
-                   asp-route-search="@Model.SearchTerm" asp-route-correlationId="@Model.CorrelationId"
-                   asp-route-from="@fromStr" asp-route-to="@toStr"
-                   asp-route-sortBy="@Model.SortBy" asp-route-sortOrder="@Model.SortOrder"
+                <a href="@ViewUrl(null)"
                    class="level-pill @(string.IsNullOrEmpty(Model.Level) ? "active" : "")"
                    role="tab" aria-selected="@(string.IsNullOrEmpty(Model.Level) ? "true" : "false")">All</a>
                 @foreach (var kv in Model.LevelCounts.OrderByDescending(x => x.Value))
                 {
-                    <a asp-action="View" asp-route-id="@Model.SessionId" asp-route-level="@kv.Key"
-                       asp-route-search="@Model.SearchTerm" asp-route-correlationId="@Model.CorrelationId"
-                       asp-route-from="@fromStr" asp-route-to="@toStr"
-                       asp-route-sortBy="@Model.SortBy" asp-route-sortOrder="@Model.SortOrder"
+                    <a href="@ViewUrl(kv.Key)"
                        class="level-pill @(Model.Level == kv.Key ? "active" : "")"
                        role="tab" aria-selected="@(Model.Level == kv.Key ? "true" : "false")">
                         @kv.Key <span class="pill-count">@kv.Value.ToString("N0")</span>
                     </a>
                 }
             </div>
+            <div class="filter-extras">
+                @if (sourceList.Count > 0)
+                {
+                    <details class="sources-menu" id="sourcesMenu">
+                        <summary class="level-pill @(Model.HiddenSources.Count > 0 ? "active" : "")">
+                            Sources @if (Model.HiddenSources.Count > 0) { <span class="pill-count">@Model.HiddenSources.Count hidden</span> }
+                        </summary>
+                        <div class="sources-panel" role="group" aria-label="Show or hide sources">
+                            <div class="sources-panel-head">
+                                <span>Untick a source to hide it</span>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="sourcesShowAll">Show all</button>
+                            </div>
+                            <input type="text" class="form-control form-control-sm mb-2" id="sourcesFilter" placeholder="Find a source..." aria-label="Find a source" />
+                            <div class="sources-list" id="sourcesList">
+                                @foreach (var s in sourceList)
+                                {
+                                    var name = string.IsNullOrEmpty(s.Source) ? "(no source)" : s.Source;
+                                    <label class="sources-item" title="@name">
+                                        <input type="checkbox" value="@s.Source" @(Model.HiddenSources.Contains(s.Source) ? "" : "checked") />
+                                        <span class="sources-name">@name</span>
+                                        <span class="pill-count">@(s.Count > 0 ? s.Count.ToString("N0") : "")</span>
+                                    </label>
+                                }
+                            </div>
+                            <button type="button" class="btn btn-accent btn-sm w-100 mt-2" id="sourcesApply">Apply</button>
+                        </div>
+                    </details>
+                }
+                <label class="group-toggle" title="Entries with the same request id are shown as one row; click its ×N badge to see them all">
+                    <input type="checkbox" id="groupToggle" @(Model.GroupByRequest ? "checked" : "") />
+                    One row per request
+                </label>
+            </div>
+        </div>
+        <div class="filter-row">
             <div class="filter-controls">
                 <div class="search-group">
                     <label for="searchInput" class="visually-hidden">Search</label>
@@ -156,9 +226,17 @@
                     <input type="hidden" name="useRegex" id="useRegexInput" value="@(Model.UseRegex ? "true" : "false")" />
                 </div>
                 <label for="fromTime" class="visually-hidden">From time</label>
-                <input type="time" name="from" value="@fromStr" class="form-control form-control-sm" style="width: 120px;" id="fromTime" title="From time" />
                 <label for="toTime" class="visually-hidden">To time</label>
-                <input type="time" name="to" value="@toStr" class="form-control form-control-sm" style="width: 120px;" id="toTime" title="To time" />
+                @if (Model.SpansMultipleDays)
+                {
+                    <input type="datetime-local" name="from" value="@fromStr" min="@Model.FirstMinute" max="@Model.LastMinute" class="form-control form-control-sm" style="width: 190px;" id="fromTime" title="From date and time" />
+                    <input type="datetime-local" name="to" value="@toStr" min="@Model.FirstMinute" max="@Model.LastMinute" class="form-control form-control-sm" style="width: 190px;" id="toTime" title="To date and time" />
+                }
+                else
+                {
+                    <input type="time" name="from" value="@fromStr" class="form-control form-control-sm" style="width: 120px;" id="fromTime" title="From time" />
+                    <input type="time" name="to" value="@toStr" class="form-control form-control-sm" style="width: 120px;" id="toTime" title="To time" />
+                }
                 <label for="sortOrderSelect" class="visually-hidden">Sort order</label>
                 <select name="sortOrder" class="form-select form-select-sm" id="sortOrderSelect" style="width: 110px;">
                     @if (Model.SortOrder == "desc") { <option value="desc" selected>Newest</option> } else { <option value="desc">Newest</option> }
@@ -190,7 +268,7 @@
     <table class="table log-table table-borderless mb-0" id="logTable" style="table-layout: fixed;">
         <thead style="position: sticky; top: 0; z-index: 2; background: var(--bg);">
             <tr>
-                <th scope="col" style="width: 110px; resize: horizontal; overflow: hidden;">Time</th>
+                <th scope="col" style="width: @(Model.SpansMultipleDays ? "165px" : "110px"); resize: horizontal; overflow: hidden;">Time</th>
                 <th scope="col" style="width: 65px;">Level</th>
                 <th scope="col" style="width: 150px; resize: horizontal; overflow: hidden;">Source</th>
                 <th scope="col">Message</th>
@@ -239,8 +317,47 @@
         var VS_BASE_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("EntriesApi", "Logs")));
         var VS_TRACE_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("Trace", "Logs", new { id = Model.SessionId })));
         var VS_VIEW_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("View", "Logs", new { id = Model.SessionId })));
-        var VS_ERROR_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("View", "Logs", new { id = Model.SessionId, level = "ERROR", sortOrder = Model.SortOrder })));
-        var VS_WARN_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("View", "Logs", new { id = Model.SessionId, level = "WARN", sortOrder = Model.SortOrder })));
+        var VS_ERROR_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(ViewUrl("ERROR", keepSearch: false)));
+        var VS_WARN_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(ViewUrl("WARN", keepSearch: false)));
+        var VS_GROUPED = @(Model.GroupByRequest ? "true" : "false");
+        var SESSION_EMPTY =@(Model.TotalCount == 0 ? "true" : "false");
+        var UPLOAD_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("Upload", "Logs")));
+        var ADD_TYPE_URL = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("Create", "LogTypes")));
+        var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+        // "2026-11-25T06:45:37.1040000" -> { day: "25 Nov", date: "25 Nov 2026", time: "06:45:37.104" }
+        function splitTime(ts) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?/.exec(ts || '');
+            if (!m) return null;
+            var day = Number(m[3]) + ' ' + MONTHS[Number(m[2]) - 1];
+            return { key: m[1] + m[2] + m[3], day: day, date: day + ' ' + m[1], time: m[4] + (m[5] ? '.' + (m[5] + '00').substring(0, 3) : '') };
+        }
+
+        // "Microsoft.EntityFrameworkCore.Database.Command" -> "…Database.Command"; the full name is shown on hover
+        function shortSource(s) {
+            if (!s || s.length <= 24) return s || '';
+            var parts = s.split('.');
+            if (parts.length < 3) return s;
+            var two = parts.slice(-2).join('.');
+            return '…' + (two.length <= 24 ? two : parts[parts.length - 1]);
+        }
+
+        function copyText(text, btn) {
+            var show = function(label) { btn.textContent = label; setTimeout(function() { btn.textContent = 'Copy'; }, 1200); };
+            // Older way, for when the browser refuses the clipboard API
+            var fallback = function() {
+                var ta = document.createElement('textarea');
+                ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.appendChild(ta); ta.select();
+                var ok = false;
+                try { ok = document.execCommand('copy'); } catch (e) { }
+                document.body.removeChild(ta);
+                show(ok ? 'Copied' : 'Copy failed');
+            };
+            if (navigator.clipboard && window.isSecureContext)
+                navigator.clipboard.writeText(text).then(function() { show('Copied'); }, fallback);
+            else fallback();
+        }
 
         document.getElementById('sortOrderSelect').addEventListener('change', function() { document.getElementById('filterForm').submit(); });
 
@@ -264,8 +381,61 @@
                 content.style.display = expanded ? 'none' : '';
                 arrow.innerHTML = expanded ? '&#9654;' : '&#9660;';
                 this.setAttribute('aria-expanded', !expanded);
+                // The chart can only be drawn once it has a width, i.e. after the panel is shown
+                if (!expanded && window.drawTimeline) window.drawTimeline();
             });
         }
+
+        // Reload with one part of the address changed; every other filter stays as it is
+        function reloadWith(change) {
+            var params = new URLSearchParams(location.search);
+            change(params);
+            location.href = location.pathname + '?' + params.toString();
+        }
+
+        // Top Errors: click one to show those entries
+        document.querySelectorAll('.err-search').forEach(function(btn) {
+            btn.addEventListener('click', function() {
+                reloadWith(function(p) { p.set('search', btn.getAttribute('data-search')); p.delete('useRegex'); });
+            });
+        });
+
+        // Sources: untick to hide; Apply reloads with the hidden ones in the address
+        (function() {
+            var menu = document.getElementById('sourcesMenu');
+            if (!menu) return;
+            var boxes = function() { return Array.prototype.slice.call(document.querySelectorAll('#sourcesList input[type=checkbox]')); };
+            document.getElementById('sourcesShowAll').addEventListener('click', function() { boxes().forEach(function(b) { b.checked = true; }); });
+            document.getElementById('sourcesFilter').addEventListener('input', function() {
+                var q = this.value.toLowerCase();
+                document.querySelectorAll('#sourcesList .sources-item').forEach(function(item) {
+                    item.style.display = item.getAttribute('title').toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+                });
+            });
+            document.getElementById('sourcesApply').addEventListener('click', function() {
+                reloadWith(function(p) {
+                    p.delete('hide');
+                    boxes().filter(function(b) { return !b.checked; }).forEach(function(b) { p.append('hide', b.value); });
+                });
+            });
+            document.addEventListener('click', function(e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+        })();
+
+        // One row per request: remembered in this browser
+        (function() {
+            var toggle = document.getElementById('groupToggle');
+            toggle.addEventListener('change', function() {
+                try { localStorage.setItem('ll-group', toggle.checked ? '1' : '0'); } catch (e) { }
+                reloadWith(function(p) { p.set('group', toggle.checked ? 'true' : 'false'); });
+            });
+            var params = new URLSearchParams(location.search);
+            var remembered = null;
+            try { remembered = localStorage.getItem('ll-group'); } catch (e) { }
+            if (!params.has('group') && remembered === '1' && !VS_GROUPED) {
+                params.set('group', 'true');
+                location.replace(location.pathname + '?' + params.toString());
+            }
+        })();
 
         function escapeHtml(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
 
@@ -398,6 +568,9 @@
             sortBy: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.SortBy)),
             sortOrder: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.SortOrder)),
             useRegex: @(Model.UseRegex ? "true" : "false"),
+            hide: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.HiddenSources)),
+            group: @(Model.GroupByRequest ? "true" : "false"),
+            spansDays: @(Model.SpansMultipleDays ? "true" : "false"),
             ROW_STYLE_HEIGHT: 32, // height set on each row
             ROW_HEIGHT: 32,       // measured height used for scroll math
             BUFFER: 20,
@@ -425,6 +598,8 @@
             if (VS.correlationId) p += '&correlationId=' + encodeURIComponent(VS.correlationId);
             if (VS.from) p += '&from=' + encodeURIComponent(VS.from);
             if (VS.to) p += '&to=' + encodeURIComponent(VS.to);
+            VS.hide.forEach(function(h) { p += '&hide=' + encodeURIComponent(h); });
+            if (VS.group) p += '&group=true';
             return p;
         };
 
@@ -475,6 +650,12 @@
             var rowClass = {error:'log-error',warn:'log-warn',info:'log-info',debug:'log-debug',fatal:'log-fatal',trace:'log-trace'}[lc] || '';
             var badgeClass = {error:'badge-error',warn:'badge-warn',info:'badge-info',debug:'badge-debug',fatal:'badge-fatal',trace:'badge-trace'}[lc] || 'badge-info';
             var ts = entry.timestamp.length >= 19 ? entry.timestamp.substring(11, 23) : entry.timestamp;
+            var tsHtml = escapeHtml(ts);
+            if (VS.spansDays) {
+                // The first row of each day also shows the date
+                var t = splitTime(entry.timestamp), prev = VS.cache[idx - 1], pt = prev ? splitTime(prev.timestamp) : null;
+                if (t && (!pt || pt.key !== t.key)) tsHtml = '<span class="ts-day">' + escapeHtml(t.day) + '</span> ' + tsHtml;
+            }
             var msg = escapeHtml(entry.message);
             if (VS.search) {
                 try {
@@ -485,15 +666,16 @@
                 } catch(e) {}
             }
             var extras = '';
+            if (entry.groupCount > 1) extras += ' <button class="group-badge" data-entry-id="' + entry.id + '" title="This request has ' + entry.groupCount + ' entries. Click to see them all">&times;' + entry.groupCount + '</button>';
             if (entry.stackTrace) extras += ' <button class="stack-toggle" aria-label="Toggle stack trace">[stack]</button>';
             if (entry.correlationId) extras += ' <a href="' + VS_VIEW_URL + '?correlationId=' + encodeURIComponent(entry.correlationId) + '" class="correlation-link" title="Filter by correlation">' + escapeHtml(entry.correlationId.substring(0,8)) + '</a>';
             if (lc === 'error' || lc === 'fatal' || lc === 'warn') extras += ' <button class="trace-btn" onclick="event.stopPropagation(); openTrace(' + entry.id + ')" title="Trace">Trace</button>';
 
             var open = VS.openFor(idx);
             return '<tr class="log-row ' + rowClass + (open && open.detail ? ' log-row-expanded' : '') + '" data-idx="' + idx + '" style="height:' + VS.ROW_STYLE_HEIGHT + 'px;">' +
-                '<td class="timestamp-cell">' + escapeHtml(ts) + '</td>' +
+                '<td class="timestamp-cell" title="' + escapeHtml(entry.timestamp) + '">' + tsHtml + '</td>' +
                 '<td><span class="level-badge ' + badgeClass + '">' + escapeHtml(entry.level) + '</span></td>' +
-                '<td class="source-cell" title="' + escapeHtml(entry.source) + '">' + escapeHtml(entry.source) + '</td>' +
+                '<td class="source-cell" title="' + escapeHtml(entry.source) + '">' + escapeHtml(shortSource(entry.source)) + '</td>' +
                 '<td class="message-cell"><span class="msg-text">' + msg + '</span>' +
                 (extras ? '<span class="msg-actions">' + extras + '</span>' : '') + '</td></tr>';
         };
@@ -510,11 +692,13 @@
             if (!o) return '';
             var html = '';
             if (o.detail) {
-                var detail = '<div class="row-detail"><strong>Full Message:</strong>\n' + escapeHtml(entry.message);
+                var copy = function(kind) { return '<button type="button" class="copy-btn" data-copy="' + kind + '" data-idx="' + idx + '">Copy</button>'; };
+                var t = splitTime(entry.timestamp);
+                var detail = '<div class="row-detail"><strong>Full Message:</strong> ' + copy('message') + '\n' + escapeHtml(entry.message);
                 if (entry.source) detail += '\n\n<strong>Source:</strong> ' + escapeHtml(entry.source);
-                if (entry.correlationId) detail += '\n<strong>Correlation:</strong> ' + escapeHtml(entry.correlationId);
-                detail += '\n<strong>Timestamp:</strong> ' + escapeHtml(entry.timestamp);
-                if (entry.stackTrace) detail += '\n\n<strong>Stack Trace:</strong>\n' + renderCallStack(entry.stackTrace, entry.message);
+                if (entry.correlationId) detail += '\n<strong>Correlation:</strong> ' + escapeHtml(entry.correlationId) + ' ' + copy('cid');
+                detail += '\n<strong>Timestamp:</strong> <span title="' + escapeHtml(entry.timestamp) + '">' + escapeHtml(t ? t.date + ' ' + t.time : entry.timestamp) + '</span>';
+                if (entry.stackTrace) detail += '\n\n<strong>Stack Trace:</strong> ' + copy('stack') + '\n' + renderCallStack(entry.stackTrace, entry.message);
                 detail += '</div>';
                 html += '<tr class="vs-detail-row" data-open-idx="' + idx + '"><td colspan="4" style="padding:0;">' + detail + '</td></tr>';
             }
@@ -582,7 +766,13 @@
 
         VS.doRender = function(startIdx, endIdx) {
             if (VS.totalCount === 0) {
-                VS.tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state"><div class="empty-state-icon">&#128270;</div><div class="empty-state-title">No entries found</div><div class="empty-state-hint">Try adjusting your filters or search terms</div></div></td></tr>';
+                VS.tbody.innerHTML = SESSION_EMPTY
+                    ? '<tr><td colspan="4"><div class="empty-state"><div class="empty-state-icon">&#128196;</div>' +
+                      '<div class="empty-state-title">No entries could be read from this file</div>' +
+                      '<div class="empty-state-hint">Its format wasn\'t recognized when it was uploaded (perhaps with an older LogLens). Upload it again, or teach LogLens its format first.</div>' +
+                      '<div class="d-flex gap-2 justify-content-center mt-3"><a class="btn btn-accent btn-sm" href="' + UPLOAD_URL + '">Upload again</a>' +
+                      '<a class="btn btn-outline-secondary btn-sm" href="' + ADD_TYPE_URL + '">Add a log type</a></div></div></td></tr>'
+                    : '<tr><td colspan="4"><div class="empty-state"><div class="empty-state-icon">&#128270;</div><div class="empty-state-title">No entries found</div><div class="empty-state-hint">Try adjusting your filters or search terms</div></div></td></tr>';
                 document.getElementById('vsRange').textContent = '0';
                 document.getElementById('vsTotal').textContent = 'of 0 entries';
                 return;
@@ -651,6 +841,17 @@
         // Click a row to open/close its full message; [stack] opens/closes just the stack trace.
         // The open state lives in VS.open, so opened rows survive re-rendering while scrolling.
         VS.tbody.addEventListener('click', function(e) {
+            var copyBtn = e.target.closest('.copy-btn');
+            if (copyBtn) {
+                var ce = VS.cache[Number(copyBtn.getAttribute('data-idx'))];
+                if (ce) {
+                    var kind = copyBtn.getAttribute('data-copy');
+                    copyText(kind === 'stack' ? ce.stackTrace : kind === 'cid' ? ce.correlationId : ce.message, copyBtn);
+                }
+                return;
+            }
+            var groupBtn = e.target.closest('.group-badge');
+            if (groupBtn) { openTrace(Number(groupBtn.getAttribute('data-entry-id'))); return; }
             var row = e.target.closest('.log-row');
             if (!row || e.target.closest('.trace-btn') || e.target.closest('.correlation-link')) return;
             var idx = Number(row.getAttribute('data-idx'));
@@ -775,13 +976,17 @@
         @if (Model.Timeline.Count > 1)
         {
             <text>
-            (function() {
+            window.drawTimeline = function() {
                 var data = @Html.Raw(timelineJson);
                 var canvas = document.getElementById('timelineChart');
                 if (!canvas || !data.length) return;
+                // Hidden (Insights folded): nothing to draw yet; it is drawn when the panel opens
+                var w = canvas.parentElement.clientWidth;
+                if (!w) return;
                 var ctx = canvas.getContext('2d');
-                var w = canvas.width = canvas.parentElement.clientWidth;
+                canvas.width = w;
                 var h = canvas.height = 55;
+                ctx.clearRect(0, 0, w, h);
                 var max = 1;
                 data.forEach(function(d) { var t = d.Info + d.Warn + d.Error; if (t > max) max = t; });
                 var barW = Math.max(2, (w / data.length) - 1);
@@ -797,7 +1002,13 @@
                     ctx.fillStyle = 'rgba(239,68,68,0.85)';
                     ctx.fillRect(x, h - errH, barW, errH);
                 });
-            })();
+            };
+            window.drawTimeline();
+            var timelineResize = null;
+            window.addEventListener('resize', function() {
+                clearTimeout(timelineResize);
+                timelineResize = setTimeout(window.drawTimeline, 150);
+            });
             </text>
         }
     </script>
